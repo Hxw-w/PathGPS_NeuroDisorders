@@ -1,0 +1,11 @@
+pandas==2.2.3
+numpy==1.26.4
+pysam==0.23.3
+matplotlib==3.10.0
+fancyimpute==0.7.0
+factor_analyzer==0.5.1
+seaborn==0.13.2
+umap.umap_==0.1.1
+scikit-learn==1.6.1
+ipython==8.30.0
+scipy==1.15.3
