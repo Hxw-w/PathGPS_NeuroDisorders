@@ -90,7 +90,7 @@ The workflow integrates large-scale GWAS summary statistics, linkage disequilibr
 
 ---
 
-## 🧩 Relation to the `pathgps` Package
+## Relation to the `pathgps` Package
 
 This repository represents the **original research implementation** of the PathGPS methodology — the version used for experimentation and validation.
 It contains monolithic, script-based workflows used during model development.
