@@ -1,0 +1,48 @@
+PLINK v1.9.0-b.7.11 64-bit (19 Aug 2025)
+Options in effect:
+  --bfile overlap_snps_imputed
+  --indep-pairwise 1000 5 0.2
+  --out pruned_snps_imputed
+
+Hostname: Xinwens-MacBook-Air.local
+Working directory: /Users/jackih/Downloads/PathGPS/New_Data/plink_hair
+Start time: Fri Sep 19 16:30:14 2025
+
+Random number seed: 1758313814
+16384 MB RAM detected; reserving 8192 MB for main workspace.
+205827 variants loaded from .bim file.
+502 people (0 males, 0 females, 502 ambiguous) loaded from .fam.
+Ambiguous sex IDs written to pruned_snps_imputed.nosex .
+Using 1 thread (no multithreaded calculations invoked).
+Before main variant filters, 502 founders and 0 nonfounders present.
+Calculating allele frequencies... done.
+Total genotyping rate is 0.999988.
+205827 variants and 502 people pass filters and QC.
+Note: No phenotypes present.
+Pruned 164524 variants from chromosome 1, leaving 12312.
+Pruned 24831 variants from chromosome 2, leaving 1227.
+Pruned 33 variants from chromosome 3, leaving 70.
+Pruned 2 variants from chromosome 4, leaving 98.
+Pruned 1 variant from chromosome 5, leaving 99.
+Pruned 5 variants from chromosome 6, leaving 17.
+Pruned 21 variants from chromosome 7, leaving 17.
+Pruned 48 variants from chromosome 8, leaving 53.
+Pruned 39 variants from chromosome 9, leaving 65.
+Pruned 0 variants from chromosome 10, leaving 100.
+Pruned 1051 variants from chromosome 11, leaving 343.
+Pruned 162 variants from chromosome 12, leaving 184.
+Pruned 1 variant from chromosome 13, leaving 99.
+Pruned 10 variants from chromosome 14, leaving 16.
+Pruned 18 variants from chromosome 15, leaving 32.
+Pruned 12 variants from chromosome 16, leaving 26.
+Pruned 35 variants from chromosome 17, leaving 29.
+Pruned 0 variants from chromosome 18, leaving 100.
+Pruned 0 variants from chromosome 19, leaving 100.
+Pruned 2 variants from chromosome 20, leaving 8.
+Pruned 0 variants from chromosome 21, leaving 8.
+Pruned 7 variants from chromosome 22, leaving 22.
+Pruning complete.  190802 of 205827 variants removed.
+Marker lists written to pruned_snps_imputed.prune.in and
+pruned_snps_imputed.prune.out .
+
+End time: Fri Sep 19 16:30:15 2025
