@@ -16,8 +16,11 @@ PathGPS_Psychology/
 │
 ├── Code/
 │   ├── data_preprocessing.py      # Data merge, imputation, filtering (pre-PLINK and post-PLINK steps)
-│   └── PathGPS_modeling.py        # Full PathGPS modeling pipeline: normalization, covariance, bootstrap, clustering, visualization, stability check
-│
+│   ├── PathGPS_modeling.py        # Full PathGPS modeling pipeline: normalization, covariance, bootstrap, clustering, visualization, stability check
+│   ├── Simulation.py              # Synthetic data generator, create controlled trait–SNP structures, run PathGPS and baselines, compute recovery metrics, and export summary tables/plots
+│   └── RealData_Comparison/
+│   │   ├── GFA.R                  # Baseline comparison: Group Factor Analysis (GFA) pipeline on the same input matrix
+│   │   └── GenomicSEM.R           # Baseline comparison: GenomicSEM workflow (munging/LDSC/sumstats/model fit)
 ├── Data/
 │   ├── final_data.parquet         # Main preprocessed dataset used for analysis
 │   └── final_data_hair.parquet    # Extended dataset including an additional trait as the negative control (hair color blonde)
@@ -32,8 +35,7 @@ PathGPS_Psychology/
 │   │   ├── clusters_k5_origin.xlsx   # Cluster assignments (K=5)
 │   │   └── clusters_k6_hair.xlsx     # Cluster assignments for extended dataset (K=6)
 │   └── heatmap/
-│       ├── coappearance_heatmap.png  # Global trait co-appearance heatmap
-│       └── comparable_heatmap_*.png  # Comparison across datasets
+│       └── coappearance_heatmap.png  # Global trait co-appearance heatmap
 │
 ├── README.md
 ├── LICENSE
