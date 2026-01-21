@@ -103,6 +103,7 @@ eigvecs_top = eigvecs[:, idx[:rank]]  # (num_traits, r)
 #%%
 # Subsample without replacement bootstrap
 import numpy as np
+import re
 from factor_analyzer.rotator import Rotator
 
 # Parameters
@@ -124,6 +125,8 @@ coappear_snp_trait = np.zeros((num_snps, num_traits), dtype=float)
 
 # Name lists
 trait_names = [col.replace('BETA_', '') for col in beta_cols]
+# for trait_names, remove any number and convert to uppercase
+trait_names = [re.sub(r'\d+', '', name).upper() for name in trait_names]
 snp_ids = list(signal_snps_df['SNP'])
 
 #%%
@@ -218,80 +221,335 @@ coappear_traits_df = pd.DataFrame(coappear_traits, index=trait_names, columns=tr
 coappear_traits_norm = coappear_traits_df / np.sqrt(np.outer(np.diag(coappear_traits_df), np.diag(coappear_traits_df)))
 
 # Save coappear_traits_df to csv
-# coappear_traits_df.to_csv('coappear_traits.csv')
+coappear_traits_df.to_csv('coappear_traits.csv')
 
 #%%
 import seaborn as sns
 import matplotlib.pyplot as plt
 
-#%%
-sns.clustermap(
+# Plot the clustered heatmap
+g = sns.clustermap(
     coappear_traits_norm,
-    method='single', metric='euclidean', 
+    method="single", metric="euclidean",
     cmap="viridis", annot=True, fmt=".2f",
-    linewidths=0.5, figsize=(12,10)
+    annot_kws={"size": 16},
+    linewidths=1.2, linecolor="white",
+    figsize=(14, 12)
 )
-plt.suptitle("Clustered Trait Co-appearance Frequency", y=1.02)
+
+# Heatmap tick labels (x/y)
+g.ax_heatmap.tick_params(axis="x", labelsize=20)
+g.ax_heatmap.tick_params(axis="y", labelsize=20)
+plt.setp(g.ax_heatmap.get_xticklabels(), rotation=45, ha="right")
+plt.setp(g.ax_heatmap.get_yticklabels(), rotation=0)   # horizontal y labels
+
+# Colorbar tick labels
+g.cax.tick_params(labelsize=14)
+
 plt.show()
 
 #%%
-# load the compared dfs from results_comparison.xlsx, sheet name: 'Table_1', 'Table_2', 'Table_3', first column is index
-compared_table_1 = pd.read_excel('../results_comparison.xlsx', sheet_name='Table_1', index_col=0)
-compared_table_2 = pd.read_excel('../results_comparison.xlsx', sheet_name='Table_2', index_col=0)
-compared_table_3 = pd.read_excel('../results_comparison.xlsx', sheet_name='Table_3', index_col=0)
+import umap.umap_ as umap
+# For UMAP: ASD, OCD, ADHD, OCS use same color for dots, legend as "Neurodevelopmental Disorders"
+# PANIC, AN, MDD, SCZ, PTSD, use same color for dots, legend as "Adult Psychiatric Disorders"
+# ALZ, ALS, ADRD use same color for dots, legend as "Neurodegenerative Disorders"
+# EDU, NEURO use same color for dots, legend as "Other Traits"
 
+# UMAP using metric='correlation'
+trait_umap_correlation = umap.UMAP(
+    n_neighbors=3,
+    min_dist=0.01,
+    spread=10.0,
+    n_components=2,
+    metric='correlation',
+    random_state=42
+).fit_transform(coappear_traits_norm.values)
+
+# ---- group definitions ----
+groups = {
+    "Neurodevelopmental Disorders": {"ASD", "OCD", "ADHD", "OCS"},
+    "Adult Psychiatric Disorders": {"PANIC", "AN", "MDD", "SCZ", "PTSD", "BIP"},
+    "Neurodegenerative Disorders": {"ALZ", "ALS", "ADRD"},
+    "Other Traits": {"EDU", "NEURO"},
+}
+
+# Different colors for each group
+group_colors = {
+    "Neurodevelopmental Disorders": "#ecd4ac",  # orange
+    "Adult Psychiatric Disorders": "#bfe6bf",   # green
+    "Neurodegenerative Disorders": "#b3d3ea",   # blue
+    "Other Traits": "#edcfda",               # purple
+}
+
+# Different shapes for each group
+group_shapes = {
+    "Neurodevelopmental Disorders": "o",  # circle
+    "Adult Psychiatric Disorders": "s",   # square
+    "Neurodegenerative Disorders": "D",   # diamond
+    "Other Traits": "^",               # triangle
+}
+
+# Map each trait -> group label (fallback to "Other Traits" if missing)
+trait_to_group = {}
+for gname, members in groups.items():
+    for t in members:
+        trait_to_group[t] = gname
+
+trait_groups = [trait_to_group.get(t, "Other Traits") for t in trait_names]
+colors = [group_colors[g] for g in trait_groups]
+shapes = [group_shapes[g] for g in trait_groups]
 
 #%%
+# ---- plot ----
+plt.figure(figsize=(16,16))
+
+for gname in group_colors.keys():  # fixed legend order
+    idx = [i for i, gg in enumerate(trait_groups) if gg == gname]
+    if not idx:
+        continue
+    plt.scatter(
+        trait_umap_correlation[idx, 0],
+        trait_umap_correlation[idx, 1],
+        s=2480,
+        c=group_colors[gname],
+        marker=group_shapes[gname],
+        alpha=0.8,
+        label=gname
+    )
+
+# labels
+for i, trait in enumerate(trait_names):
+    plt.text(
+        trait_umap_correlation[i, 0],
+        trait_umap_correlation[i, 1],
+        trait,
+        fontsize=24,
+        # fontweight="bold",
+        ha="right"
+    )
+
+plt.xlabel("UMAP1", fontsize=28)
+plt.ylabel("UMAP2", fontsize=28)
+
+# Bigger tick labels + thicker axes
+plt.tick_params(axis="both", labelsize=28, width=1.5, length=6)
+for spine in plt.gca().spines.values():
+    spine.set_linewidth(1.5)
+
+# legend
+leg = plt.legend(frameon=False, fontsize=24, loc="best", markerscale=0.5)
+plt.tight_layout() 
+plt.show()
+
+#%%
+coappear_snps /= num_bootstrap
+coappear_snps_df = pd.DataFrame(coappear_snps, index=snp_ids, columns=snp_ids)
+coappear_snps_norm = coappear_snps_df / np.sqrt(np.outer(np.diag(coappear_snps_df), np.diag(coappear_snps_df)))
+
+# Save coappear_snps_df to csv
+coappear_snps_df.to_csv('coappear_snps.csv')
+
+#%%
+# Normalize co-appearance frequencies
+coappear_snp_trait /= num_bootstrap
+
+# Convert to DataFrames for nice labeling
+coappear_snp_trait_df = pd.DataFrame(coappear_snp_trait, index=snp_ids, columns=trait_names)
+
+# for 0.0 values, replace with small value 1e-6 to avoid division by zero
+coappear_snp_trait_df = coappear_snp_trait_df.replace(0, 1e-6)
+
+# Save coappear_snp_trait_df to csv
+coappear_snp_trait_df.to_csv('coappear_snp_trait.csv')
+
+#%%
+import pandas as pd
+from sklearn.cluster import SpectralCoclustering
+from IPython.display import display, HTML
+
+ks = [4, 5, 6]
+# top_preview = 10   # how many items to show in preview print for each cluster
+
+results_summary = {}  # store some quick summary if you need later
+
+for K in ks:
+    print(f"\n\n=== Spectral Co-clustering: n_clusters = {K} ===")
+    model = SpectralCoclustering(n_clusters=K, random_state=0)
+    model.fit(coappear_snp_trait_df)
+
+    # labels
+    snp_cluster_labels = pd.Series(model.row_labels_, index=coappear_snp_trait_df.index, name='snp_cluster')
+    trait_cluster_labels = pd.Series(model.column_labels_, index=coappear_snp_trait_df.columns, name='trait_cluster')
+
+    # Build cluster -> list mappings
+    snps_by_cluster = {k: list(snp_cluster_labels[snp_cluster_labels == k].index) for k in range(K)}
+    traits_by_cluster = {k: list(trait_cluster_labels[trait_cluster_labels == k].index) for k in range(K)}
+
+    # Compact DataFrame: one row per cluster, with list fields (comma-separated string for CSV friendliness)
+    rows = []
+    for k in range(K):
+        snp_list = snps_by_cluster[k]
+        trait_list = traits_by_cluster[k]
+        rows.append({
+            'cluster': k,
+            'n_snps': len(snp_list),
+            'n_traits': len(trait_list),
+            'snps': ", ".join(snp_list) if len(snp_list) <= 500 else ", ".join(snp_list[:500]) + f", ...(+{len(snp_list)-500})",
+            'traits': ", ".join(trait_list)
+        })
+    cluster_table = pd.DataFrame(rows).set_index('cluster')
+
+    # Also a "long" table for snps and traits separately (useful for Excel sheet)
+    snp_long = pd.DataFrame({
+        'snp': coappear_snp_trait_df.index,
+        'cluster': model.row_labels_
+    }).sort_values(['cluster', 'snp']).reset_index(drop=True)
+
+    trait_long = pd.DataFrame({
+        'trait': coappear_snp_trait_df.columns,
+        'cluster': model.column_labels_
+    }).sort_values(['cluster', 'trait']).reset_index(drop=True)
+
+    # Save outputs:
+    csv_base = f"clusters_k{K}"
+
+    # Also write Excel workbook with 2 sheets:
+    with pd.ExcelWriter(f"{csv_base}.xlsx") as writer:
+        cluster_table.to_excel(writer, sheet_name='cluster_summary')
+        snp_long.to_excel(writer, sheet_name='snps_by_cluster', index=False)
+        trait_long.to_excel(writer, sheet_name='traits_by_cluster', index=False)
+
+    # Print a human-friendly preview in the notebook:
+    print(f"Saved files: {csv_base}_summary.csv, {csv_base}_snps_by_cluster.csv, {csv_base}_traits_by_cluster.csv, {csv_base}.xlsx")
+    print(f"\nCluster summary (K={K}):")
+    display(cluster_table[['n_snps','n_traits']])   # small summary
+
+    # Print the top_preview SNPs and all traits per cluster for human inspection
+    for k in range(K):
+        snps_preview = snps_by_cluster[k]
+        traits_preview = traits_by_cluster[k]   # typically small enough to show
+        print(f"\nCluster {k}: n_snps = {len(snps_by_cluster[k])}, n_traits = {len(traits_by_cluster[k])}")
+        print("  Traits:", ", ".join(traits_preview))
+        print("  SNPs: {}".format(snps_preview if snps_preview else "<none>"))
+
+    # Save small objects to results_summary for later programmatic use
+    results_summary[K] = {
+        'model': model,
+        'cluster_table': cluster_table,
+        'snp_long': snp_long,
+        'trait_long': trait_long,
+        'snps_by_cluster': snps_by_cluster,
+        'traits_by_cluster': traits_by_cluster
+    }
+
+print("\nDone.")
+
+#%%
+import numpy as np
+import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
+from sklearn.cluster import SpectralCoclustering
+from sklearn.metrics import adjusted_rand_score
+from scipy.cluster.hierarchy import linkage, leaves_list
 
-# Reorder traits
-ordered_traits = ['adhd', 'ea', 'scz', 'bip', 'mdd', 'asd']
-compared_table_1 = compared_table_1.loc[ordered_traits, ordered_traits]
+# ========= Parameters =========
+Ks = [4, 5, 6]
+n_runs = 20
+noise_scale = 0.0
+out_prefix = "stability"
+coappear = coappear_snp_trait_df.values.copy()
 
-# Create figure and axes
-plt.figure(figsize=(8, 6))
-ax = sns.heatmap(
-    compared_table_1, 
-    cmap="viridis", annot=True, fmt=".2f", 
-    linewidths=0.5, square=True, cbar_kws={"shrink": 0.6}
-)
+# ========= Functions =========
+def run_coclustering(X, K, seed):
+    model = SpectralCoclustering(n_clusters=K, random_state=seed)
+    model.fit(X)
+    return model.row_labels_, model.column_labels_
 
-# Compact title
-plt.title("Compared Table 1", fontsize=12, pad=8)
-# Tight layout for compactness
-plt.tight_layout()
-plt.show()
+def mean_pairwise_ari(label_runs):
+    return np.mean([
+        adjusted_rand_score(label_runs[i], label_runs[j])
+        for i in range(len(label_runs)) for j in range(i+1, len(label_runs))
+    ])
 
-#%%
-# Reorder traits
-ordered_traits = ['adhd', 'ptsd', 'scz', 'bip', 'mdd', 'anx', 'asd', 'ocd', 'alz']
-compared_table_2 = compared_table_2.loc[ordered_traits, ordered_traits]
-plt.figure(figsize=(8, 6))
-ax = sns.heatmap(
-    compared_table_2, 
-    cmap="viridis", annot=True, fmt=".2f", 
-    linewidths=0.5, square=True, cbar_kws={"shrink": 0.6}
-)
+def compute_consensus_matrix(label_runs, n_items):
+    C = np.zeros((n_items, n_items))
+    for labels in label_runs:
+        for label in np.unique(labels):
+            idx = np.where(labels == label)[0]
+            if len(idx) > 1:
+                C[np.ix_(idx, idx)] += 1
+    return C / len(label_runs)
 
-plt.title("Compared Table 2", fontsize=12, pad=8)
-plt.tight_layout()
-plt.show()
+def plot_consensus(C, labels, filename, title):
+    Z = linkage(1 - C, method='average')
+    order = leaves_list(Z)
+    C_ord = C[np.ix_(order, order)]
+    plt.figure(figsize=(6, 5))
+    sns.heatmap(C_ord, cmap='vlag', vmin=0, vmax=1, xticklabels=False, yticklabels=False)
+    plt.title(title)
+    plt.tight_layout()
+    plt.savefig(filename, dpi=150)
+    plt.close()
 
-#%%
-# Reorder traits
-ordered_traits = ['adhd', 'ptsd', 'scz', 'bip', 'an', 'mdd', 'panic', 'asd', 'ocd']
-compared_table_3 = compared_table_3.loc[ordered_traits, ordered_traits]
-plt.figure(figsize=(8, 6))
-ax = sns.heatmap(
-    compared_table_3, 
-    cmap="viridis", annot=True, fmt=".2f", 
-    linewidths=0.5, square=True, cbar_kws={"shrink": 0.6}
-)
+def compute_group_consistency(label_runs, ref_idx=0):
+    arr = np.vstack(label_runs)
+    n_runs, n_items = arr.shape
+    ref = arr[ref_idx]
+    ref_groups = [np.where(ref == ref[i])[0] for i in range(n_items)]
+    fractions = np.zeros((n_runs, n_items))
+    for t in range(n_runs):
+        labels_t = arr[t]
+        for i in range(n_items):
+            group = ref_groups[i]
+            mates = group[group != i]
+            if len(mates) == 0:
+                fractions[t, i] = 1.0 if np.sum(labels_t == labels_t[i]) == 1 else 0.0
+            else:
+                still_with = np.sum(labels_t[mates] == labels_t[i])
+                fractions[t, i] = still_with / len(mates)
+    return pd.Series(fractions.mean(axis=0), index=range(n_items))
 
-plt.title("Compared Table 3", fontsize=12, pad=8)
-plt.tight_layout()
-plt.show()
+# ========= Main Loop =========
+for K in Ks:
+    print(f"\n=== K={K} ===")
+    row_runs, col_runs = [], []
+
+    for r in range(n_runs):
+        X = coappear.copy()
+        if noise_scale > 0:
+            X += np.random.RandomState(r).normal(0, noise_scale * X.std(), size=X.shape)
+        r_labels, c_labels = run_coclustering(X, K, seed=r)
+        row_runs.append(r_labels)
+        col_runs.append(c_labels)
+
+    # -- Mean ARI --
+    ari_rows = mean_pairwise_ari(row_runs)
+    ari_cols = mean_pairwise_ari(col_runs)
+    print(f"Mean ARI (SNPs):   {ari_rows:.3f}")
+    print(f"Mean ARI (Traits): {ari_cols:.3f}")
+
+    # -- Consensus Matrix + Plot --
+    C_snps = compute_consensus_matrix(row_runs, n_snps)
+    C_traits = compute_consensus_matrix(col_runs, n_traits)
+
+    plot_consensus(C_snps, snp_ids, f"{out_prefix}_consensus_snps_K{K}.png",
+                   f"Consensus Co-assignment (SNPs), K={K}")
+    plot_consensus(C_traits, trait_names, f"{out_prefix}_consensus_traits_K{K}.png",
+                   f"Consensus Co-assignment (Traits), K={K}")
+
+    # -- Group Consistency --
+    snp_gc = compute_group_consistency(row_runs)
+    snp_gc.index = snp_ids
+    snp_gc.name = "group_consistency"
+    snp_gc.to_csv(f"{out_prefix}_snp_group_consistency_K{K}.csv")
+
+    trait_gc = compute_group_consistency(col_runs)
+    trait_gc.index = trait_names
+    trait_gc.name = "group_consistency"
+    trait_gc.to_csv(f"{out_prefix}_trait_group_consistency_K{K}.csv")
+
+print("\n All stability checks done. CSVs and PNGs saved.")
 
 #%%
 import numpy as np
@@ -392,14 +650,14 @@ def permutation_test_individual(C, groups, B=1000, seed=0):
 
 
 #%%
-# Your co-appearance matrix
-C = coappear_traits_norm.values  # Or .to_numpy() if DataFrame
+# Test the significance of the 4 trait groups identified earlier
+C = coappear_traits_norm.values  
 
 # 4 trait groups:
-group_1 = ['adhd2022', 'ea2022', 'neuro2018', 'ptsd2024', 'scz2022', 'bip2024', 'an2017', 'ocs2024']
-group_2 = ['mdd2025', 'panic2019', 'asd2019', 'ocd2024']
-group_3 = ['adrd2022', 'als2021']
-group_4 = ['alz2019']
+group_1 = ['ADHD', 'EA', 'NEURO', 'PTSD', 'SCZ', 'BIP', 'AN', 'OCS']
+group_2 = ['MDD', 'PANIC', 'ASD', 'OCD']
+group_3 = ['ADRD', 'ALS']
+group_4 = ['ALZ']
 
 trait_labels = list(coappear_traits_norm.columns)
 name_to_index = {name: i for i, name in enumerate(trait_labels)}
@@ -415,322 +673,6 @@ individual_results = permutation_test_individual(C, group_indices, B=5000)
 for group, res in individual_results.items():
     print(f"Individual test {group}: T_obs = {res['T_obs']:.4f}, p-value = {res['p_val']:.4f}")
 
-#%%
-C = compared_table_1.values  
-
-group_1 = ['adhd', 'ea', 'scz', 'bip']
-group_2 = ['mdd', 'asd']
-
-trait_labels = list(compared_table_1.columns)
-name_to_index = {name: i for i, name in enumerate(trait_labels)}
-group_indices = [[name_to_index[name] for name in g] for g in [group_1, group_2]]
-group_sizes = [len(g) for g in group_indices]
-
-# Run permutation test
-T_obs, T_perm, p_val = permutation_test_global(C, group_indices, B=1000)
-print(f"Global test: T_obs = {T_obs:.4f}, p-value = {p_val:.4f}")
-
-# Individual tests
-individual_results = permutation_test_individual(C, group_indices, B=5000)
-for group, res in individual_results.items():
-    print(f"Individual test {group}: T_obs = {res['T_obs']:.4f}, p-value = {res['p_val']:.4f}")
-
-#%%
-C = compared_table_2.values
-group_1 = ['adhd', 'ptsd', 'scz', 'bip']
-group_2 = ['mdd', 'anx', 'asd', 'ocd']
-group_3 = ['alz']
-
-trait_labels = list(compared_table_2.columns)
-name_to_index = {name: i for i, name in enumerate(trait_labels)}
-group_indices = [[name_to_index[name] for name in g] for g in [group_1, group_2, group_3]]
-group_sizes = [len(g) for g in group_indices]
-
-# Run permutation test
-T_obs, T_perm, p_val = permutation_test_global(C, group_indices, B=1000)
-print(f"Global test: T_obs = {T_obs:.4f}, p-value = {p_val:.4f}")
-
-# Individual tests
-individual_results = permutation_test_individual(C, group_indices, B=5000)
-for group, res in individual_results.items():
-    print(f"Individual test {group}: T_obs = {res['T_obs']:.4f}, p-value = {res['p_val']:.4f}")
-
-#%%
-C = compared_table_3.values
-group_1 = ['adhd', 'ptsd', 'scz', 'bip', 'an']
-group_2 = ['mdd', 'panic', 'asd', 'ocd']
-trait_labels = list(compared_table_3.columns)
-name_to_index = {name: i for i, name in enumerate(trait_labels)}
-group_indices = [[name_to_index[name] for name in g] for g in [group_1, group_2]]
-group_sizes = [len(g) for g in group_indices]
-
-# Run permutation test
-T_obs, T_perm, p_val = permutation_test_global(C, group_indices, B=1000)
-print(f"Global test: T_obs = {T_obs:.4f}, p-value = {p_val:.4f}")
-
-# Individual tests
-individual_results = permutation_test_individual(C, group_indices, B=5000)
-for group, res in individual_results.items():
-    print(f"Individual test {group}: T_obs = {res['T_obs']:.4f}, p-value = {res['p_val']:.4f}")
-
-#%%
-import umap.umap_ as umap
-
-traits = list(coappear_traits_norm.index)
-
-#%%
-# UMAP using metric='euclidean'
-trait_umap_euclidean = umap.UMAP(
-    n_neighbors=3,
-    min_dist=0.01,
-    spread=5.0,
-    n_components=2,
-    metric='euclidean',
-    random_state=42
-).fit_transform(coappear_traits_norm)
-plt.figure(figsize=(16,16))
-plt.scatter(trait_umap_euclidean[:,0], trait_umap_euclidean[:,1], s=80)
-for i, trait in enumerate(traits):
-    plt.text(trait_umap_euclidean[i,0], trait_umap_euclidean[i,1], trait, fontsize=12, ha='right')
-plt.title("UMAP of Trait Clustering (Bagged PathGPS) -- Metric: euclidean")
-plt.xlabel("UMAP1")
-plt.ylabel("UMAP2")
-plt.tight_layout()
-plt.show()
-
-#%%
-# UMAP using metric='correlation'
-trait_umap_correlation = umap.UMAP(
-    n_neighbors=3,
-    min_dist=0.01,
-    spread=5.0,
-    n_components=2,
-    metric='correlation',
-    random_state=42
-).fit_transform(coappear_traits_norm)
-plt.figure(figsize=(16,16))
-plt.scatter(trait_umap_correlation[:,0], trait_umap_correlation[:,1], s=80)
-for i, trait in enumerate(traits):
-    plt.text(trait_umap_correlation[i,0], trait_umap_correlation[i,1], trait, fontsize=12, ha='right')
-plt.title("UMAP of Trait Clustering (Bagged PathGPS) -- Metric: correlation")
-plt.xlabel("UMAP1")
-plt.ylabel("UMAP2")
-plt.tight_layout()
-plt.show()
-
-
-#%%
-coappear_snps /= num_bootstrap
-coappear_snps_df = pd.DataFrame(coappear_snps, index=snp_ids, columns=snp_ids)
-coappear_snps_norm = coappear_snps_df / np.sqrt(np.outer(np.diag(coappear_snps_df), np.diag(coappear_snps_df)))
-
-# Save coappear_snps_df to csv
-# coappear_snps_df.to_csv('coappear_snps.csv')
-#%%
-# Normalize co-appearance frequencies
-coappear_snp_trait /= num_bootstrap
-
-# Convert to DataFrames for nice labeling
-coappear_snp_trait_df = pd.DataFrame(coappear_snp_trait, index=snp_ids, columns=trait_names)
-
-# for 0.0 values, replace with small value 1e-6 to avoid division by zero
-coappear_snp_trait_df = coappear_snp_trait_df.replace(0, 1e-6)
-
-# Save coappear_snp_trait_df to csv
-# coappear_snp_trait_df.to_csv('coappear_snp_trait.csv')
-
-#%%
-import pandas as pd
-from sklearn.cluster import SpectralCoclustering
-from IPython.display import display, HTML
-
-ks = [4, 5, 6]
-# top_preview = 10   # how many items to show in preview print for each cluster
-
-results_summary = {}  # store some quick summary if you need later
-
-for K in ks:
-    print(f"\n\n=== Spectral Co-clustering: n_clusters = {K} ===")
-    model = SpectralCoclustering(n_clusters=K, random_state=0)
-    model.fit(coappear_snp_trait_df)
-
-    # labels
-    snp_cluster_labels = pd.Series(model.row_labels_, index=coappear_snp_trait_df.index, name='snp_cluster')
-    trait_cluster_labels = pd.Series(model.column_labels_, index=coappear_snp_trait_df.columns, name='trait_cluster')
-
-    # Build cluster -> list mappings
-    snps_by_cluster = {k: list(snp_cluster_labels[snp_cluster_labels == k].index) for k in range(K)}
-    traits_by_cluster = {k: list(trait_cluster_labels[trait_cluster_labels == k].index) for k in range(K)}
-
-    # Compact DataFrame: one row per cluster, with list fields (comma-separated string for CSV friendliness)
-    rows = []
-    for k in range(K):
-        snp_list = snps_by_cluster[k]
-        trait_list = traits_by_cluster[k]
-        rows.append({
-            'cluster': k,
-            'n_snps': len(snp_list),
-            'n_traits': len(trait_list),
-            'snps': ", ".join(snp_list) if len(snp_list) <= 500 else ", ".join(snp_list[:500]) + f", ...(+{len(snp_list)-500})",
-            'traits': ", ".join(trait_list)
-        })
-    cluster_table = pd.DataFrame(rows).set_index('cluster')
-
-    # Also a "long" table for snps and traits separately (useful for Excel sheet)
-    snp_long = pd.DataFrame({
-        'snp': coappear_snp_trait_df.index,
-        'cluster': model.row_labels_
-    }).sort_values(['cluster', 'snp']).reset_index(drop=True)
-
-    trait_long = pd.DataFrame({
-        'trait': coappear_snp_trait_df.columns,
-        'cluster': model.column_labels_
-    }).sort_values(['cluster', 'trait']).reset_index(drop=True)
-
-    # Save outputs:
-    csv_base = f"clusters_k{K}"
-
-    # Also write Excel workbook with 2 sheets:
-    with pd.ExcelWriter(f"{csv_base}.xlsx") as writer:
-        cluster_table.to_excel(writer, sheet_name='cluster_summary')
-        snp_long.to_excel(writer, sheet_name='snps_by_cluster', index=False)
-        trait_long.to_excel(writer, sheet_name='traits_by_cluster', index=False)
-
-    # Print a human-friendly preview in the notebook:
-    print(f"Saved files: {csv_base}_summary.csv, {csv_base}_snps_by_cluster.csv, {csv_base}_traits_by_cluster.csv, {csv_base}.xlsx")
-    print(f"\nCluster summary (K={K}):")
-    display(cluster_table[['n_snps','n_traits']])   # small summary
-
-    # Print the top_preview SNPs and all traits per cluster for human inspection
-    for k in range(K):
-        snps_preview = snps_by_cluster[k]
-        traits_preview = traits_by_cluster[k]   # typically small enough to show
-        print(f"\nCluster {k}: n_snps = {len(snps_by_cluster[k])}, n_traits = {len(traits_by_cluster[k])}")
-        print("  Traits:", ", ".join(traits_preview))
-        print("  SNPs: {}".format(snps_preview if snps_preview else "<none>"))
-
-    # Save small objects to results_summary for later programmatic use
-    results_summary[K] = {
-        'model': model,
-        'cluster_table': cluster_table,
-        'snp_long': snp_long,
-        'trait_long': trait_long,
-        'snps_by_cluster': snps_by_cluster,
-        'traits_by_cluster': traits_by_cluster
-    }
-
-print("\nDone.")
-
-#%%
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-from sklearn.cluster import SpectralCoclustering
-from sklearn.metrics import adjusted_rand_score
-from scipy.cluster.hierarchy import linkage, leaves_list
-
-# ========= Parameters =========
-Ks = [4, 5, 6]
-n_runs = 20
-noise_scale = 0.0
-out_prefix = "stability"
-coappear = coappear_snp_trait_df.values.copy()
-snp_ids = list(coappear_snp_trait_df.index)
-trait_names = list(coappear_snp_trait_df.columns)
-n_snps = len(snp_ids)
-n_traits = len(trait_names)
-
-# ========= Functions =========
-def run_coclustering(X, K, seed):
-    model = SpectralCoclustering(n_clusters=K, random_state=seed)
-    model.fit(X)
-    return model.row_labels_, model.column_labels_
-
-def mean_pairwise_ari(label_runs):
-    return np.mean([
-        adjusted_rand_score(label_runs[i], label_runs[j])
-        for i in range(len(label_runs)) for j in range(i+1, len(label_runs))
-    ])
-
-def compute_consensus_matrix(label_runs, n_items):
-    C = np.zeros((n_items, n_items))
-    for labels in label_runs:
-        for label in np.unique(labels):
-            idx = np.where(labels == label)[0]
-            if len(idx) > 1:
-                C[np.ix_(idx, idx)] += 1
-    return C / len(label_runs)
-
-def plot_consensus(C, labels, filename, title):
-    Z = linkage(1 - C, method='average')
-    order = leaves_list(Z)
-    C_ord = C[np.ix_(order, order)]
-    plt.figure(figsize=(6, 5))
-    sns.heatmap(C_ord, cmap='vlag', vmin=0, vmax=1, xticklabels=False, yticklabels=False)
-    plt.title(title)
-    plt.tight_layout()
-    plt.savefig(filename, dpi=150)
-    plt.close()
-
-def compute_group_consistency(label_runs, ref_idx=0):
-    arr = np.vstack(label_runs)
-    n_runs, n_items = arr.shape
-    ref = arr[ref_idx]
-    ref_groups = [np.where(ref == ref[i])[0] for i in range(n_items)]
-    fractions = np.zeros((n_runs, n_items))
-    for t in range(n_runs):
-        labels_t = arr[t]
-        for i in range(n_items):
-            group = ref_groups[i]
-            mates = group[group != i]
-            if len(mates) == 0:
-                fractions[t, i] = 1.0 if np.sum(labels_t == labels_t[i]) == 1 else 0.0
-            else:
-                still_with = np.sum(labels_t[mates] == labels_t[i])
-                fractions[t, i] = still_with / len(mates)
-    return pd.Series(fractions.mean(axis=0), index=range(n_items))
-
-# ========= Main Loop =========
-for K in Ks:
-    print(f"\n=== K={K} ===")
-    row_runs, col_runs = [], []
-
-    for r in range(n_runs):
-        X = coappear.copy()
-        if noise_scale > 0:
-            X += np.random.RandomState(r).normal(0, noise_scale * X.std(), size=X.shape)
-        r_labels, c_labels = run_coclustering(X, K, seed=r)
-        row_runs.append(r_labels)
-        col_runs.append(c_labels)
-
-    # -- Mean ARI --
-    ari_rows = mean_pairwise_ari(row_runs)
-    ari_cols = mean_pairwise_ari(col_runs)
-    print(f"Mean ARI (SNPs):   {ari_rows:.3f}")
-    print(f"Mean ARI (Traits): {ari_cols:.3f}")
-
-    # -- Consensus Matrix + Plot --
-    C_snps = compute_consensus_matrix(row_runs, n_snps)
-    C_traits = compute_consensus_matrix(col_runs, n_traits)
-
-    plot_consensus(C_snps, snp_ids, f"{out_prefix}_consensus_snps_K{K}.png",
-                   f"Consensus Co-assignment (SNPs), K={K}")
-    plot_consensus(C_traits, trait_names, f"{out_prefix}_consensus_traits_K{K}.png",
-                   f"Consensus Co-assignment (Traits), K={K}")
-
-    # -- Group Consistency --
-    snp_gc = compute_group_consistency(row_runs)
-    snp_gc.index = snp_ids
-    snp_gc.name = "group_consistency"
-    snp_gc.to_csv(f"{out_prefix}_snp_group_consistency_K{K}.csv")
-
-    trait_gc = compute_group_consistency(col_runs)
-    trait_gc.index = trait_names
-    trait_gc.name = "group_consistency"
-    trait_gc.to_csv(f"{out_prefix}_trait_group_consistency_K{K}.csv")
-
-print("\n All stability checks done. CSVs and PNGs saved.")
 
 #%%
 # From gene_match folder, load cluster0_k5_origin.txt, cluster1_k5_origin.txt, cluster2_k5_origin.txt, cluster3_k5_origin.txt to gene_0, gene_1, gene_2, gene_3
