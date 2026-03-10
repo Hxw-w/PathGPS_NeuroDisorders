@@ -1,8 +1,8 @@
 # README.md
 
-## PathGPS_Psychology
+## PathGPS_NeuroDisorders
 
-**PathGPS_Psychology** is the original research project that developed and validated the **PathGPS** modeling framework for SNP–trait co-appearance and pathway discovery.  
+**PathGPS_NeuroDisorders** is the original research project that developed and validated the **PathGPS** modeling framework for SNP–trait co-appearance and pathway discovery.  
 This repository contains the full end-to-end workflow — from raw SNP–trait data preprocessing and PLINK integration to PathGPS modeling, clustering, and visualization.
 
 The separate [`pathgps`](https://github.com/Hxw-w/pathgps) package was later modularized and abstracted directly from this codebase.
@@ -12,7 +12,7 @@ The separate [`pathgps`](https://github.com/Hxw-w/pathgps) package was later mod
 ## Project Structure
 
 ```text
-PathGPS_Psychology/
+PathGPS_NeuroDisorders/
 │
 ├── Code/
 │   ├── data_preprocessing.py      # Data merge, imputation, filtering (pre-PLINK and post-PLINK steps)
@@ -138,6 +138,7 @@ Execute each script in sequence:
 ```bash
 python Code/data_preprocessing.py
 python Code/PathGPS_modeling.py
+python Code/Simulation.py
 ```
 
 Intermediate files such as `mysnps_filt.txt`, `ld_pairs.ld`, and `imputed_disorder_data.parquet` will be generated automatically in the corresponding folders.
@@ -185,4 +186,4 @@ The contents of the `Data/` folder are processed datasets specific to this proje
 
 If you use this repository or the PathGPS framework in your research, please cite:
 
-> xxxxx et al. *PathGPS: A Framework for Pathway Discovery via SNP–Trait Co-appearance Modeling.* 2025.
+> Huang, Xinwen, Yunpeng Wang, Qingyuan Zhao, and Zijun Gao. 2026. “Background Covariance Adjustment Distills Shared Genetic Architecture across Neurodevelopmental and Neurodegenerative Disorders.” *medRxiv* preprint. https://doi.org/10.64898/2026.03.08.26347891.
