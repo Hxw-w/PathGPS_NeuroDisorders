@@ -9,6 +9,44 @@ import os
 data = pd.read_parquet('final_data.parquet')
 
 #%%
+###########################################################################
+# Add a null trait as a negative control (ONLY RUN THIS IN STABILITY TESTING, NOT IN FINAL ANALYSIS)
+# set to True to run the negative control, False to skip
+RUN_NEGATIVE_CONTROL = False
+
+if RUN_NEGATIVE_CONTROL:
+    from scipy.stats import norm
+
+    rng = np.random.default_rng(20260623)
+    reference_trait = "mdd2025"
+    null_trait = "null"
+
+    se_ref_col = f"SE_{reference_trait}"
+    n_rows = len(data)
+
+    # Sample valid SE values from the reference GWAS.
+    reference_se = data.loc[
+        data[se_ref_col].notna()
+        & (data[se_ref_col] > 0),
+        se_ref_col
+    ].to_numpy()
+
+    # Generate complete null data first.
+    z_null = rng.normal(0.0, 1.0, size=n_rows)
+    se_null = rng.choice(
+        reference_se, size=n_rows, replace=True
+    )
+
+    beta_null = z_null * se_null
+    p_null = 2 * norm.sf(np.abs(z_null))
+
+    # Add columns.
+    data[f"BETA_{null_trait}"] = beta_null
+    data[f"SE_{null_trait}"] = se_null
+    data[f"P_{null_trait}"] = p_null
+###########################################################################
+
+#%%
 # Step 1.2: Normalize and clean the data
 # Normalize SE values so that each SE column has mean 1
 se_cols = [col for col in data.columns if col.startswith('SE_')]
@@ -22,52 +60,94 @@ for col in se_cols:
         if beta_col in data_normalized.columns:
             data_normalized[beta_col] /= mean_se
 
+
+# rename "ea" to "edu" for BETA, SE and P columns
+data_normalized = data_normalized.rename(columns={col: col.replace('ea', 'edu') for col in data_normalized.columns if col.startswith('BETA_') or col.startswith('SE_') or col.startswith('P_')})
+
+#%%
+# visualize p-value distribution for each trait in selected_df
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+p_cols = [col for col in data_normalized.columns if col.startswith('P_')]
+# remane the columns to remove the prefix "P_" and last 4 digits for better visualization
+p_cols_renamed = [col.replace("P_", "") for col in p_cols]
+p_cols_renamed = [col[:-4] for col in p_cols_renamed]
+# capitalize each trait name
+p_cols_renamed = [col.upper() for col in p_cols_renamed]
+# Create a figure with subplots
+fig, axes = plt.subplots(nrows=3, ncols=5, figsize=(15, 9))
+axes = axes.flatten()
+
+# Plot the p-value distribution for each trait
+for i, col in enumerate(p_cols_renamed):
+    sns.histplot(data_normalized[p_cols[i]], kde=True, ax=axes[i])
+    axes[i].set_title(f'{col} Distribution')
+    axes[i].set_xlabel('P-value')
+    axes[i].set_ylabel('Frequency')
+
+plt.tight_layout()
+plt.show()
+
 # %%
 # Step 2: Identify signal and noise SNPs
 
 # Find all traits for which we have p-values
 p_cols = [col for col in data_normalized.columns if col.startswith('P_')]
 
-# Step 2a: Find signal SNPs (any p < 5e-3 across traits), (set as an adjustable threshold in the package)
-is_signal = (data_normalized[p_cols] < 5e-3).any(axis=1)
-signal_snps_df = data_normalized[is_signal].copy()
+# Step 2a: Select 20 significant SNPs per trait
+# selection rule:
+# Only SNPs with p < signal_p_threshold qualify for a given trait.
+# ≥20 significant SNPs: Select the 20 most significant.
+# 10–19 significant SNPs: Select all qualifying SNPs.
+# Fewer than 10 significant SNPs: Select those available and issue a warning.
+# Across traits: Combine selections using a union, removing duplicate SNP rows.
+# We choose the minimum threshold that guareentees at least 20 SNPs per trait
+SIGNAL_P_THRESHOLD = 1e-3
+MIN_SNPS_PER_TRAIT = 10
+MAX_SNPS_PER_TRAIT = 20
 
-# Step 2b: Find noise SNPs (all non-missing p > 5e-2 across traits), (set as an adjustable threshold in the package)
-is_noise = ((data_normalized[p_cols] > 5e-2) | data_normalized[p_cols].isna()).all(axis=1)
-noise_snps_df = data_normalized[is_noise].copy()
+is_signal = pd.Series(False, index=data_normalized.index)
+signal_counts = {}
+
+for col in p_cols:
+    significant = data_normalized.loc[data_normalized[col] < SIGNAL_P_THRESHOLD, col]
+    top_idx = significant.nsmallest(MAX_SNPS_PER_TRAIT).index
+    is_signal.loc[top_idx] = True
+    signal_counts[col] = len(top_idx)
+    if len(top_idx) < MIN_SNPS_PER_TRAIT:
+        print(f"Warning: {col} has only {len(top_idx)} significant SNPs.")
+
+signal_snps_df = data_normalized.loc[is_signal].copy()
+print(f"Total unique signal SNPs: {len(signal_snps_df)}")
+print(pd.Series(signal_counts, name="Selected SNPs per trait"))
+
+# Step 2b: Find noise SNPs (all non-missing p > 0.08 across traits), (set as an adjustable threshold in the package)
+is_noise = ((data_normalized[p_cols] > 0.2) | data_normalized[p_cols].isna()).all(axis=1)
+noise_snps_df = data_normalized.loc[is_noise].copy()
+print(f"Total unique noise SNPs: {len(noise_snps_df)}")
 
 # %%
 # Compute trait-trait adjusted covariance matrix for genetic effects
-# use BETA columns for each trait
-beta_cols = [col for col in data_normalized.columns if col.startswith('BETA_')]
+# Use BETA columns for each trait
+beta_cols = [col for col in data_normalized.columns if col.startswith("BETA_")]
 
-# low-rank matrix completion 
-from fancyimpute import IterativeSVD
-
-# Parameters
 # Prepare signal and noise matrices (SNPs x traits)
-signal_betas = signal_snps_df[beta_cols].to_numpy()
-noise_betas = noise_snps_df[beta_cols].to_numpy()
+signal_betas = signal_snps_df[beta_cols].to_numpy(dtype=float)
+noise_betas = noise_snps_df[beta_cols].to_numpy(dtype=float)
 
-# print shapes for debugging
-print(f'Signal SNPs shape: {signal_betas.shape}')
-
-n_snps, n_traits = signal_betas.shape
-r = min(n_snps, n_traits) - 1   # < Number of traits, this step assumes data is at most r rank, so using the number of traits is a reasonable choice
-
-imputer = IterativeSVD(rank=r) # the randomness is now controlled internally by the imputer
-
-signal_betas_filled = imputer.fit_transform(signal_betas)  # returns a (num_SNPs, num_traits) matrix with no NaNs
-noise_betas_filled = imputer.fit_transform(noise_betas)  # returns a (num_SNPs, num_traits) matrix with no NaNs
+# Print shapes for debugging
+print(f"Signal SNPs shape: {signal_betas.shape}")
+print(f"Noise SNPs shape: {noise_betas.shape}")
 
 #%%
 # Step 3a: Compute covariance matrices (traits x traits)
-S_signal = np.matmul(signal_betas_filled.T, signal_betas_filled)
-S_noise = np.matmul(noise_betas_filled.T, noise_betas_filled)
+S_signal = np.matmul(signal_betas.T, signal_betas)
+S_noise = np.matmul(noise_betas.T, noise_betas)
 
 # Step 3b: Scale noise matrix by p/p0 (number of signal/noise SNPs)
-p = signal_betas_filled.shape[0]
-p0 = noise_betas_filled.shape[0]
+p = signal_betas.shape[0]
+p0 = noise_betas.shape[0]
 
 S_genetic = S_signal - (p / p0) * S_noise
 
@@ -97,8 +177,7 @@ plt.show()
 #%%
 # Get top rank eigenvectors
 # rank is the number of pathways we want to extract
-rank = 5
-eigvecs_top = eigvecs[:, idx[:rank]]  # (num_traits, r)
+rank = 6
 
 #%%
 # Subsample without replacement bootstrap
@@ -113,10 +192,10 @@ threshold_trait = 0.1
 threshold_snp = 1.5
 
 # Sizes
-num_traits = signal_betas_filled.shape[1]
-num_snps = signal_betas_filled.shape[0]
+num_traits = signal_betas.shape[1]
+num_snps = signal_betas.shape[0]
 subsample_size = int(num_snps * subsample_frac)
-noise_subsample_size = int(noise_betas_filled.shape[0] * subsample_frac)
+noise_subsample_size = int(noise_betas.shape[0] * subsample_frac)
 
 # Init co-appearance matrices
 coappear_traits = np.zeros((num_traits, num_traits), dtype=float)
@@ -131,13 +210,17 @@ snp_ids = list(signal_snps_df['SNP'])
 
 #%%
 # Bootstrap loop
+# we didn't add a seed here since the results changed 
+# slightly across runs but are generally stable
+# you can add a seed for reproducibility if needed
+# np.random.seed(20260623)
 for b in range(num_bootstrap):
     # 1. Subsample SNPs and noise SNPs (without replacement)
     resample_idx = np.random.choice(num_snps, size=subsample_size, replace=False)
-    betas_resample = signal_betas_filled[resample_idx, :]
+    betas_resample = signal_betas[resample_idx, :]
 
-    noise_resample_idx = np.random.choice(noise_betas_filled.shape[0], size=noise_subsample_size, replace=False)
-    betas_noise_resample = noise_betas_filled[noise_resample_idx, :]
+    noise_resample_idx = np.random.choice(noise_betas.shape[0], size=noise_subsample_size, replace=False)
+    betas_noise_resample = noise_betas[noise_resample_idx, :]
 
     # 2. Compute PathGPS adjusted covariance
     S_signal = np.matmul(betas_resample.T, betas_resample)
@@ -145,11 +228,12 @@ for b in range(num_bootstrap):
     p = betas_resample.shape[0]
     p0 = betas_noise_resample.shape[0]
     S_genetic = S_signal - (p / p0) * S_noise
+    # S_genetic = S_signal # for non-subtraction comparison, use this line and comment out the above line
 
     # 3. Eigendecomposition
     eigvals, eigvecs = np.linalg.eigh(S_genetic)
     idx = np.argsort(eigvals)[::-1]
-    eigvecs_top = eigvecs[:, idx[:5]]  # traits × r
+    eigvecs_top = eigvecs[:, idx[:rank]]  # (num_traits, r)
 
     # 4. Varimax rotation
     rotator = Rotator(method='varimax')
@@ -176,7 +260,7 @@ for b in range(num_bootstrap):
     U_hat_sparse = np.where(np.abs(U_hat) < threshold_snp, 0, U_hat)
 
     # 7. Update co-appearance matrices
-    for k in range(5):
+    for k in range(rank):
         # Traits in pathway k (already full index)
         trait_inds = np.where(V_hat_sparse[:, k] != 0)[0]
 
@@ -202,13 +286,12 @@ for b in range(num_bootstrap):
     # Save example from first run
     if b == 0:
         bootstrap_sample = {
-            "trait_inds_k": [np.where(V_hat_sparse[:, k] != 0)[0] for k in range(5)],
-            "snp_inds_k": [resample_idx[np.where(U_hat_sparse[:, k] != 0)[0]] for k in range(5)],
+            "trait_inds_k": [np.where(V_hat_sparse[:, k] != 0)[0] for k in range(rank)],
+            "snp_inds_k": [resample_idx[np.where(U_hat_sparse[:, k] != 0)[0]] for k in range(rank)],
         }
 
     if (b + 1) % 10 == 0 or b == 0:
         print(f"Bootstrap {b+1}/{num_bootstrap} completed.")
-
 
 
 #%%
@@ -221,7 +304,7 @@ coappear_traits_df = pd.DataFrame(coappear_traits, index=trait_names, columns=tr
 coappear_traits_norm = coappear_traits_df / np.sqrt(np.outer(np.diag(coappear_traits_df), np.diag(coappear_traits_df)))
 
 # Save coappear_traits_df to csv
-coappear_traits_df.to_csv('coappear_traits.csv')
+coappear_traits_norm.to_csv('coappear_traits.csv')
 
 #%%
 import seaborn as sns
@@ -245,7 +328,6 @@ plt.setp(g.ax_heatmap.get_yticklabels(), rotation=0)   # horizontal y labels
 
 # Colorbar tick labels
 g.cax.tick_params(labelsize=14)
-
 plt.show()
 
 #%%
@@ -257,8 +339,8 @@ import umap.umap_ as umap
 
 # UMAP using metric='correlation'
 trait_umap_correlation = umap.UMAP(
-    n_neighbors=3,
-    min_dist=0.01,
+    n_neighbors=2,
+    min_dist=1,
     spread=10.0,
     n_components=2,
     metric='correlation',
@@ -344,21 +426,19 @@ plt.show()
 #%%
 coappear_snps /= num_bootstrap
 coappear_snps_df = pd.DataFrame(coappear_snps, index=snp_ids, columns=snp_ids)
-coappear_snps_norm = coappear_snps_df / np.sqrt(np.outer(np.diag(coappear_snps_df), np.diag(coappear_snps_df)))
-
 # Save coappear_snps_df to csv
 coappear_snps_df.to_csv('coappear_snps.csv')
+
+coappear_snps_norm = coappear_snps_df / np.sqrt(np.outer(np.diag(coappear_snps_df), np.diag(coappear_snps_df)))
+coappear_snps_norm.to_csv('coappear_snps_norm.csv')
 
 #%%
 # Normalize co-appearance frequencies
 coappear_snp_trait /= num_bootstrap
-
 # Convert to DataFrames for nice labeling
 coappear_snp_trait_df = pd.DataFrame(coappear_snp_trait, index=snp_ids, columns=trait_names)
-
 # for 0.0 values, replace with small value 1e-6 to avoid division by zero
 coappear_snp_trait_df = coappear_snp_trait_df.replace(0, 1e-6)
-
 # Save coappear_snp_trait_df to csv
 coappear_snp_trait_df.to_csv('coappear_snp_trait.csv')
 
@@ -530,6 +610,8 @@ for K in Ks:
     print(f"Mean ARI (Traits): {ari_cols:.3f}")
 
     # -- Consensus Matrix + Plot --
+    n_snps = coappear.shape[0]
+    n_traits = coappear.shape[1]
     C_snps = compute_consensus_matrix(row_runs, n_snps)
     C_traits = compute_consensus_matrix(col_runs, n_traits)
 
@@ -551,163 +633,99 @@ for K in Ks:
 
 print("\n All stability checks done. CSVs and PNGs saved.")
 
+
 #%%
-import numpy as np
-import itertools
+# finds the overlap of SNPs in each stable cluster between 
+# final data and final data with null trait
 
-def compute_contrast(C, groups):
+import pandas as pd
+from pathlib import Path
+
+def find_cluster_overlap(clusters_1, clusters_2, cluster_1, cluster_2, output_dir="."):
     """
-    Compute contrast T = mean(within) - mean(across)
-    C: n x n symmetric co-appearance matrix
-    groups: list of group index lists
+    Find overlapping SNPs between two selected clusters.
+    Parameters
+    ----------
+    clusters_1, clusters_2 : pd.DataFrame
+        Cluster assignment tables containing 'snp' and 'cluster'.
+    cluster_1 : int
+        Cluster ID from the first table.
+    cluster_2 : int
+        Cluster ID from the second table.
+    output_dir : str
+        Directory for saving the overlapping SNPs.
+
+    Returns
+    -------
+    pd.DataFrame
+        DataFrame containing the overlapping SNPs.
     """
-    within_vals = []
-    across_vals = []
 
-    # Within-cluster pairs
-    for g in groups:
-        for i, j in itertools.combinations(g, 2):
-            within_vals.append(C[i, j])
+    # 1. Extract SNPs from each selected cluster
+    snps_1 = set(clusters_1.loc[clusters_1["cluster"] == cluster_1, "snp"].dropna())
+    snps_2 = set(clusters_2.loc[clusters_2["cluster"] == cluster_2, "snp"].dropna())
 
-    # Across-cluster pairs
-    for g1, g2 in itertools.combinations(groups, 2):
-        for i in g1:
-            for j in g2:
-                across_vals.append(C[i, j])
+    # 2. Find overlapping SNPs
+    overlap = sorted(snps_1 & snps_2)
+    overlap_df = pd.DataFrame({"snp": overlap})
 
-    mean_within = np.mean(within_vals)
-    mean_across = np.mean(across_vals)
-    return mean_within - mean_across
+    # 3. Print results
+    print(f"Cluster {cluster_1} vs Cluster {cluster_2}: "
+          f"{len(overlap)} overlapping SNPs")
+    print(overlap)
 
-# ---------------------
-# Global permutation test
-# ---------------------
-def permutation_test_global(C, groups, B=1000, seed=0):
-    """
-    C: n x n co-appearance matrix
-    groups: list of lists of indices (observed groups)
-    B: number of permutations
-    """
-    np.random.seed(seed)
-    n = C.shape[0]
-    group_sizes = [len(g) for g in groups]
-    all_indices = np.arange(n)
+    # 4. Save overlapping SNPs
+    if overlap:
+        output_path = Path(output_dir)
+        output_path.mkdir(parents=True, exist_ok=True)
+        filename = output_path / f"overlap_cluster_{cluster_1}_{cluster_2}.txt"
+        overlap_df.to_csv(filename, index=False, header=False)
+        print(f"Saved to {filename}")
+    return overlap_df
 
-    # Observed T
-    T_obs = compute_contrast(C, groups)
+#%%
+clusters_k5 = pd.read_excel("clusters_k5.xlsx", sheet_name="snps_by_cluster")
+clusters_k4_null = pd.read_excel("clusters_k4_null.xlsx", sheet_name="snps_by_cluster")
+# (cluster from k5, cluster from k4_null)
+cluster_pairs = [(0, 2), (1, 0), (2, 0), (4, 1), (1, 1)]
 
-    # Permutation null distribution
-    T_perm = []
-    for _ in range(B):
-        permuted = np.random.permutation(n)
-        perm_groups = []
-        start = 0
-        for size in group_sizes:
-            perm_groups.append(list(permuted[start:start+size]))
-            start += size
-        T_perm.append(compute_contrast(C, perm_groups))
-
-    T_perm = np.array(T_perm)
-    p_val = (1 + np.sum(T_perm >= T_obs)) / (1 + B)
-    return T_obs, T_perm, p_val
-
-# ---------------------
-# Individual permutation test (one group vs rest)
-# ---------------------
-def permutation_test_individual(C, groups, B=1000, seed=0):
-    """
-    C: n x n matrix
-    groups: list of index lists (observed groups)
-    B: number of permutations
-    Returns dict with per-cluster p-values
-    """
-    np.random.seed(seed)
-    n = C.shape[0]
-    all_indices = np.arange(n)
-    results = {}
-
-    for k, group in enumerate(groups):
-        group_k = group
-        group_rest = list(set(all_indices) - set(group_k))
-        group_sizes = [len(group_k), len(group_rest)]
-
-        # Observed T for this split
-        T_obs = compute_contrast(C, [group_k, group_rest])
-
-        # Null distribution
-        T_perm = []
-        for _ in range(B):
-            permuted = np.random.permutation(n)
-            perm_group_k = permuted[:group_sizes[0]]
-            perm_group_rest = permuted[group_sizes[0]:]
-            T_perm.append(compute_contrast(C, [perm_group_k, perm_group_rest]))
-
-        T_perm = np.array(T_perm)
-        p_val = (1 + np.sum(T_perm >= T_obs)) / (1 + B)
-        results[f"group_{k}"] = {"T_obs": T_obs, "p_val": p_val, "T_perm": T_perm}
-
-    return results
+overlap_results = {}
+for k5, k4 in cluster_pairs:
+    overlap_results[(k5, k4)] = find_cluster_overlap(clusters_k5, 
+    clusters_k4_null, cluster_1=k5, cluster_2=k4, output_dir="gene_mapping")
 
 
 #%%
-# Test the significance of the 4 trait groups identified earlier
-C = coappear_traits_norm.values  
-
-# 4 trait groups:
-group_1 = ['ADHD', 'EA', 'NEURO', 'PTSD', 'SCZ', 'BIP', 'AN', 'OCS']
-group_2 = ['MDD', 'PANIC', 'ASD', 'OCD']
-group_3 = ['ADRD', 'ALS']
-group_4 = ['ALZ']
-
-trait_labels = list(coappear_traits_norm.columns)
-name_to_index = {name: i for i, name in enumerate(trait_labels)}
-group_indices = [[name_to_index[name] for name in g] for g in [group_1, group_2, group_3, group_4]]
-group_sizes = [len(g) for g in group_indices]
-
-# Run permutation test
-T_obs, T_perm, p_val = permutation_test_global(C, group_indices, B=1000)
-print(f"Global test: T_obs = {T_obs:.4f}, p-value = {p_val:.4f}")
-
-# Individual tests
-individual_results = permutation_test_individual(C, group_indices, B=5000)
-for group, res in individual_results.items():
-    print(f"Individual test {group}: T_obs = {res['T_obs']:.4f}, p-value = {res['p_val']:.4f}")
-
+# Analyze the overlap results
+for (k5, k4), overlap_df in overlap_results.items():
+    print(f"Overlap between Cluster {k5} (k5) and Cluster {k4} (k4):")
+    print(overlap_df)
 
 #%%
-# From gene_match folder, load cluster0_k5_origin.txt, cluster1_k5_origin.txt, cluster2_k5_origin.txt, cluster3_k5_origin.txt to gene_0, gene_1, gene_2, gene_3
-# the first line is the header and separated by tab. Only keep the column '#Uploaded_variation' and 'Symbol'
-gene_0_origin = pd.read_csv('cluster0_k5_origin.txt', sep='\t', usecols=['#Uploaded_variation', 'SYMBOL'])
-gene_1_origin = pd.read_csv('cluster1_k5_origin.txt', sep='\t', usecols=['#Uploaded_variation', 'SYMBOL'])
-gene_2_origin = pd.read_csv('cluster2_k5_origin.txt', sep='\t', usecols=['#Uploaded_variation', 'SYMBOL'])
-gene_3_origin = pd.read_csv('cluster3_k5_origin.txt', sep='\t', usecols=['#Uploaded_variation', 'SYMBOL'])
-
-#%%
-gene_0_hair = pd.read_csv('cluster1_k6_hair.txt', sep='\t', usecols=['#Uploaded_variation', 'SYMBOL'])
-gene_1_hair = pd.read_csv('cluster2_k6_hair.txt', sep='\t', usecols=['#Uploaded_variation', 'SYMBOL'])
-gene_2_hair = pd.read_csv('cluster3_k6_hair.txt', sep='\t', usecols=['#Uploaded_variation', 'SYMBOL'])
-gene_3_hair = pd.read_csv('cluster5_k6_hair.txt', sep='\t', usecols=['#Uploaded_variation', 'SYMBOL'])
+# From gene_match folder, load gene_symbols_1_0.txt, gene_symbols_1_1.txt, 
+# gene_symbols_2_0.txt, gene_symbols_4_1.txt to gene_0, gene_1, gene_2, gene_3
+gene_1 = pd.read_csv('gene_mapping/gene_symbols_1_0.txt', sep='\t')
+gene_2 = pd.read_csv('gene_mapping/gene_symbols_1_1.txt', sep='\t')
+gene_3 = pd.read_csv('gene_mapping/gene_symbols_2_0.txt', sep='\t')
+gene_4 = pd.read_csv('gene_mapping/gene_symbols_4_1.txt', sep='\t')
+# name the first column: SYMBOL by position
+gene_1.columns = ['SYMBOL']
+gene_2.columns = ['SYMBOL']
+gene_3.columns = ['SYMBOL']
+gene_4.columns = ['SYMBOL']
 
 #%%
 # for gene_0_* to gene_3_* only keep the unique rows
-gene_0_origin = gene_0_origin.drop_duplicates()
-gene_1_origin = gene_1_origin.drop_duplicates()
-gene_2_origin = gene_2_origin.drop_duplicates()
-gene_3_origin = gene_3_origin.drop_duplicates()
-
-gene_0_hair = gene_0_hair.drop_duplicates()
-gene_1_hair = gene_1_hair.drop_duplicates()
-gene_2_hair = gene_2_hair.drop_duplicates()
-gene_3_hair = gene_3_hair.drop_duplicates()
+gene_1_origin = gene_1.drop_duplicates()
+gene_2_origin = gene_2.drop_duplicates()
+gene_3_origin = gene_3.drop_duplicates()
+gene_4_origin = gene_4.drop_duplicates()
 
 #%%
-# print all unique 'SYMBOL' in gene_0_* to gene_3_*, in the format a, b, c, d
-print("Cluster 0 genes in origin:", ', '.join(gene_0_origin['SYMBOL'].unique()))
-print("Cluster 1 genes in origin:", ', '.join(gene_1_origin['SYMBOL'].unique()))
-print("Cluster 2 genes in origin:", ', '.join(gene_2_origin['SYMBOL'].unique()))
-print("Cluster 3 genes in origin:", ', '.join(gene_3_origin['SYMBOL'].unique()))
-print("Cluster 0 genes in hair:", ', '.join(gene_0_hair['SYMBOL'].unique()))
-print("Cluster 1 genes in hair:", ', '.join(gene_1_hair['SYMBOL'].unique()))
-print("Cluster 2 genes in hair:", ', '.join(gene_2_hair['SYMBOL'].unique()))
-print("Cluster 3 genes in hair:", ', '.join(gene_3_hair['SYMBOL'].unique()))
+# print all unique 'SYMBOL' in gene_1 to gene_4, in the format a, b, c, d
+print("Overlap genes in cluster (PTSD, AN, MDD, NEURO):", ', '.join(gene_1['SYMBOL'].unique()))
+print("Overlap genes in cluster (ADHD, EDU):", ', '.join(gene_2['SYMBOL'].unique()))
+print("Overlap genes in cluster (BIP, OCS, SCZ):", ', '.join(gene_3['SYMBOL'].unique()))
+print("Overlap genes in cluster (PANIC, ALS):", ', '.join(gene_4['SYMBOL'].unique()))
 
+# %%
