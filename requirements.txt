@@ -1,11 +1,16 @@
-pandas==2.2.3
-numpy==1.26.4
-pysam==0.23.3
-matplotlib==3.10.0
-fancyimpute==0.7.0
-factor_analyzer==0.5.1
+# Python 3.14.7
+# Install R before installing rpy2.
+
+numpy==2.5.4
+pandas==3.0.5
+scipy==1.18.1
+scikit-learn==1.9.0
+factor-analyzer==0.5.1
+matplotlib==3.11.1
 seaborn==0.13.2
-umap.umap_==0.1.1
-scikit-learn==1.6.1
-ipython==8.30.0
-scipy==1.15.3
+umap-learn==0.5.12
+ipython==9.17.1
+openpyxl==3.1.5
+pyarrow==25.0.1
+liftover==1.5.0
+rpy2==3.6.9
